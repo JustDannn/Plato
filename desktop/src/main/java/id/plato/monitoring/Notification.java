@@ -5,6 +5,35 @@ import java.util.Comparator;
 import java.util.List;
 
 public class Notification {
+
+    /** Jenis notifikasi dan ikonnya. Nilai yang tidak dikenal dipetakan ke OTHER. */
+    public enum Type {
+        SUBMISSION_APPROVED("fth-check-circle"),
+        SUBMISSION_REJECTED("fth-x-circle"),
+        NEW_SUBMISSION("fth-inbox"),
+        REMINDER("fth-clock"),
+        OTHER("fth-file-text");
+
+        private final String icon;
+
+        Type(String icon) {
+            this.icon = icon;
+        }
+
+        public String icon() {
+            return icon;
+        }
+
+        public static Type of(String value) {
+            for (Type type : values()) {
+                if (type.name().equals(value)) {
+                    return type;
+                }
+            }
+            return OTHER;
+        }
+    }
+
     private int notificationId;
     private int userId;
     private Integer taskId;
@@ -16,22 +45,26 @@ public class Notification {
     protected Notification() {
     }
 
-    public static Notification reminder(int taskId, String message) {
+    /** Pengingat untuk kelas. taskId boleh null untuk pengingat umum yang tidak terkait tugas. */
+    public static Notification reminder(Integer taskId, String message) {
         if (message == null || message.isBlank()) {
             throw new IllegalArgumentException("Pesan wajib diisi.");
         }
         Notification notification = new Notification();
         notification.taskId = taskId;
         notification.message = message.trim();
-        notification.type = "REMINDER";
+        notification.type = Type.REMINDER.name();
         return notification;
     }
 
-    /** Daftar notifikasi terbaru, seluruhnya atau yang belum dibaca saja. */
+    /** Daftar notifikasi terbaru, seluruhnya atau yang belum dibaca saja. Yang tanpa waktu diletakkan terakhir. */
     public static List<Notification> getNotification(List<Notification> all, boolean unreadOnly) {
+        Comparator<Notification> newestFirst = Comparator
+                .comparing(Notification::getCreatedAt, Comparator.nullsFirst(Comparator.<LocalDateTime>naturalOrder()))
+                .reversed();
         return all.stream()
                 .filter(n -> !unreadOnly || !n.read)
-                .sorted(Comparator.comparing(Notification::getCreatedAt).reversed())
+                .sorted(newestFirst)
                 .toList();
     }
 
@@ -40,13 +73,7 @@ public class Notification {
     }
 
     public String getIcon() {
-        return switch (type) {
-            case "SUBMISSION_APPROVED" -> "fth-check-circle";
-            case "SUBMISSION_REJECTED" -> "fth-x-circle";
-            case "NEW_SUBMISSION" -> "fth-inbox";
-            case "REMINDER" -> "fth-clock";
-            default -> "fth-file-text";
-        };
+        return Type.of(type).icon();
     }
 
     public int getNotificationId() {
