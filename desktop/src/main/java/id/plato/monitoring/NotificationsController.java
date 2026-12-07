@@ -8,31 +8,42 @@ import id.plato.core.Router;
 import id.plato.core.ShellController;
 import id.plato.core.Ui;
 import javafx.fxml.FXML;
+import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class NotificationsController implements Page {
     private static final String ALL = "Semua";
     private static final String UNREAD = "Belum dibaca";
+    private static final int PAGE_SIZE = 30;
 
     @FXML private ComboBox<String> filterBox;
     @FXML private VBox list;
 
     private final MonitoringService service = new MonitoringService();
+    /** Notifikasi yang sedang ditandai dibaca, mencegah klik ganda mengirim permintaan dua kali. */
+    private final Set<Integer> marking = ConcurrentHashMap.newKeySet();
     private List<Notification> notifications = List.of();
+    private int visibleLimit = PAGE_SIZE;
 
     @FXML
     private void initialize() {
         filterBox.getItems().setAll(ALL, UNREAD);
         filterBox.setValue(ALL);
-        filterBox.setOnAction(event -> render());
+        filterBox.setOnAction(event -> {
+            visibleLimit = PAGE_SIZE;
+            render();
+        });
     }
 
     @Override
     public void onShow(Object param) {
+        visibleLimit = PAGE_SIZE;
         load();
     }
 
@@ -50,7 +61,20 @@ public class NotificationsController implements Page {
         if (visible.isEmpty()) {
             list.getChildren().add(Ui.empty("fth-bell", "Tidak ada notifikasi", "Pemberitahuan tugas akan tampil di sini."));
         }
-        visible.forEach(item -> list.getChildren().add(row(item)));
+        visible.stream().limit(visibleLimit).forEach(item -> list.getChildren().add(row(item)));
+        if (visible.size() > visibleLimit) {
+            list.getChildren().add(loadMoreButton(visible.size() - visibleLimit));
+        }
+    }
+
+    private Button loadMoreButton(int remaining) {
+        Button more = new Button("Muat lebih banyak (" + remaining + ")");
+        more.setMaxWidth(Double.MAX_VALUE);
+        more.setOnAction(event -> {
+            visibleLimit += PAGE_SIZE;
+            render();
+        });
+        return more;
     }
 
     private HBox row(Notification item) {
@@ -79,9 +103,19 @@ public class NotificationsController implements Page {
         };
         if (item.isRead()) {
             next.run();
-        } else {
-            Async.runVoid(() -> service.markRead(item.getNotificationId()), next);
+            return;
         }
+        int id = item.getNotificationId();
+        if (!marking.add(id)) {
+            return;
+        }
+        Async.runVoid(() -> {
+            try {
+                service.markRead(id);
+            } finally {
+                marking.remove(id);
+            }
+        }, next);
     }
 
     @FXML
