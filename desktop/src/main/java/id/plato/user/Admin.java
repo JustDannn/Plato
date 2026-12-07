@@ -16,6 +16,12 @@ public class Admin extends User {
     protected Admin() {
     }
 
+    public static void validateCode(String adminCode) {
+        if (adminCode == null || adminCode.isBlank()) {
+            throw new IllegalArgumentException("Kode admin wajib diisi.");
+        }
+    }
+
     public void approveTask(Task task) {
         manageClassTask(task);
         task.approve(userId);

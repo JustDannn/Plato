@@ -63,6 +63,12 @@ public abstract class User {
         }
     }
 
+    public static void validatePassword(String password) {
+        if (password == null || password.length() < 8) {
+            throw new IllegalArgumentException("Password minimal 8 karakter.");
+        }
+    }
+
     /** Menu utama sesuai hak akses peran. */
     public abstract List<Route> getMenu();
 

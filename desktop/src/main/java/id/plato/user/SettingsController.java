@@ -3,6 +3,7 @@ package id.plato.user;
 import id.plato.core.Async;
 import id.plato.core.Dialogs;
 import id.plato.core.Session;
+import id.plato.core.ShellController;
 import javafx.fxml.FXML;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
@@ -41,7 +42,10 @@ public class SettingsController {
         Async.run(() -> {
             user.updateProfile(name, email);
             return true;
-        }, ok -> show(profileMessage, "Profil tersimpan.", true), e -> show(profileMessage, Dialogs.messageOf(e), false));
+        }, ok -> {
+            ShellController.refreshUser();
+            show(profileMessage, "Profil tersimpan.", true);
+        }, e -> show(profileMessage, Dialogs.messageOf(e), false));
     }
 
     @FXML
@@ -49,8 +53,14 @@ public class SettingsController {
         User user = Session.user();
         String current = currentPassword.getText();
         String next = newPassword.getText();
-        if (current.isEmpty() || next.length() < 8) {
-            show(passwordMessage, "Isi password saat ini dan password baru minimal 8 karakter.", false);
+        if (current.isEmpty()) {
+            show(passwordMessage, "Password saat ini wajib diisi.", false);
+            return;
+        }
+        try {
+            User.validatePassword(next);
+        } catch (IllegalArgumentException e) {
+            show(passwordMessage, e.getMessage(), false);
             return;
         }
         Async.run(() -> {

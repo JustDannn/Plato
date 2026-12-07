@@ -167,11 +167,12 @@ export function registerUserRoutes(r: Router) {
                  VALUES (${u.id}, ${body.adminCode}, ${body.assignedClassId},
                          COALESCE(${body.appointmentDate ?? null}::date, CURRENT_DATE))`;
       } else {
-        if (body.adminLevel === "COHORT" && body.cohortId === null) {
+        const cohortId = body.adminLevel === "GLOBAL" ? null : body.cohortId;
+        if (body.adminLevel === "COHORT" && cohortId === null) {
           throw badRequest("SuperAdmin tingkat angkatan harus memiliki angkatan.");
         }
         await tx`INSERT INTO superadmins (user_id, admin_level, cohort_id)
-                 VALUES (${u.id}, ${body.adminLevel}, ${body.cohortId})`;
+                 VALUES (${u.id}, ${body.adminLevel}, ${cohortId})`;
       }
       return u.id as number;
     });
@@ -184,6 +185,9 @@ export function registerUserRoutes(r: Router) {
     await requireManageable(c.user, target);
     const body = await c.json(updateUserSchema);
     if (id === c.user.id && body.isActive === false) throw conflict("Anda tidak dapat menonaktifkan akun sendiri.");
+    if (id === c.user.id && body.adminLevel && body.adminLevel !== target.adminLevel) {
+      throw conflict("Anda tidak dapat mengubah tingkat akses akun sendiri.");
+    }
     if (target.role === "STUDENT" && body.cohortId != null) requireCohortScope(c.user, body.cohortId);
     if (target.role === "ADMIN" && body.assignedClassId != null) {
       requireCohortScope(c.user, await classCohort(body.assignedClassId));
@@ -211,9 +215,14 @@ export function registerUserRoutes(r: Router) {
           assigned_class_id = ${nextClass}
           WHERE user_id = ${id}`;
       } else {
-        await tx`UPDATE superadmins SET
-          admin_level = COALESCE(${body.adminLevel ?? null}::text, admin_level),
-          cohort_id = COALESCE(${body.cohortId ?? null}::int, cohort_id)
+        const nextLevel = body.adminLevel ?? target.adminLevel;
+        const nextCohort = nextLevel === "GLOBAL"
+          ? null
+          : (body.cohortId === undefined ? target.cohortId : body.cohortId);
+        if (nextLevel === "COHORT" && nextCohort === null) {
+          throw badRequest("SuperAdmin tingkat angkatan harus memiliki angkatan.");
+        }
+        await tx`UPDATE superadmins SET admin_level = ${nextLevel}, cohort_id = ${nextCohort}
           WHERE user_id = ${id}`;
       }
     });
@@ -261,6 +270,7 @@ export function registerUserRoutes(r: Router) {
   r.delete("/cohorts/:id", async (c) => {
     requireRole(c.user, "SUPERADMIN");
     if (c.user.adminLevel !== "GLOBAL") throw forbidden("Hanya SuperAdmin GLOBAL yang dapat menghapus angkatan.");
-    await sql`DELETE FROM cohorts WHERE id = ${c.intParam("id")}`;
+    const [row] = await sql`DELETE FROM cohorts WHERE id = ${c.intParam("id")} RETURNING id`;
+    if (!row) throw notFound("Angkatan tidak ditemukan.");
   });
 }

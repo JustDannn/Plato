@@ -20,6 +20,15 @@ public class SuperAdmin extends User {
         return GLOBAL.equals(adminLevel);
     }
 
+    public static void validateScope(String adminLevel, Integer cohortId) {
+        if (!GLOBAL.equals(adminLevel) && !"COHORT".equals(adminLevel)) {
+            throw new IllegalArgumentException("Tingkat SuperAdmin tidak valid.");
+        }
+        if ("COHORT".equals(adminLevel) && cohortId == null) {
+            throw new IllegalArgumentException("SuperAdmin tingkat angkatan harus memiliki angkatan.");
+        }
+    }
+
     /** Memastikan angkatan berada dalam wewenang SuperAdmin ini. */
     public void manageCohort(Integer targetCohortId) {
         if (!isGlobal() && !Objects.equals(cohortId, targetCohortId)) {

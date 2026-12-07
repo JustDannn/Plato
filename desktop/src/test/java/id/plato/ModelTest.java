@@ -10,6 +10,7 @@ import id.plato.task.Task;
 import id.plato.task.TaskStatus;
 import id.plato.task.TaskType;
 import id.plato.user.Admin;
+import id.plato.user.Cohort;
 import id.plato.user.Student;
 import id.plato.user.SuperAdmin;
 import id.plato.user.User;
@@ -175,5 +176,49 @@ class ModelTest {
         Dashboard dashboard = new Dashboard(tasks);
         assertEquals(50, dashboard.averageProgress(tasks));
         assertEquals(50, dashboard.progressByCourse(tasks).get("PBO"));
+    }
+
+    @Test
+    void userProfileAndPasswordValidation() {
+        User.validateProfile("Fattah", "fattah@plato.test");
+        User.validatePassword("plato12345");
+        assertThrows(IllegalArgumentException.class, () -> User.validateProfile("  ", "fattah@plato.test"));
+        assertThrows(IllegalArgumentException.class, () -> User.validateProfile("Fattah", "bukan-email"));
+        assertThrows(IllegalArgumentException.class, () -> User.validatePassword("1234567"));
+    }
+
+    @Test
+    void studentAdminAndCohortValidation() {
+        Student.validateDetails("103102400001", 1, "Sains Data", 3);
+        assertThrows(IllegalArgumentException.class, () -> Student.validateDetails(" ", 1, "Sains Data", 3));
+        assertThrows(IllegalArgumentException.class, () -> Student.validateDetails("103102400001", null, "Sains Data", 3));
+        assertThrows(IllegalArgumentException.class, () -> Student.validateDetails("103102400001", 1, "", 3));
+        assertThrows(IllegalArgumentException.class, () -> Student.validateDetails("103102400001", 1, "Sains Data", 15));
+
+        Admin.validateCode("ADM-01");
+        assertThrows(IllegalArgumentException.class, () -> Admin.validateCode(" "));
+
+        Cohort.validate("Sains Data 2024", 2024);
+        assertThrows(IllegalArgumentException.class, () -> Cohort.validate("", 2024));
+        assertThrows(IllegalArgumentException.class, () -> Cohort.validate("Sains Data", 1999));
+    }
+
+    @Test
+    void superAdminScopeAndManageUserRules() throws Exception {
+        SuperAdmin.validateScope("GLOBAL", null);
+        SuperAdmin.validateScope("COHORT", 1);
+        assertThrows(IllegalArgumentException.class, () -> SuperAdmin.validateScope("COHORT", null));
+        assertThrows(IllegalArgumentException.class, () -> SuperAdmin.validateScope("INVALID", 1));
+
+        SuperAdmin scoped = (SuperAdmin) JSON.readValue("{\"role\":\"SUPERADMIN\",\"adminLevel\":\"COHORT\",\"cohortId\":1}", User.class);
+        SuperAdmin global = (SuperAdmin) JSON.readValue("{\"role\":\"SUPERADMIN\",\"adminLevel\":\"GLOBAL\"}", User.class);
+        Student sameCohort = (Student) JSON.readValue("{\"role\":\"STUDENT\",\"name\":\"S1\",\"cohortId\":1}", User.class);
+        Student otherCohort = (Student) JSON.readValue("{\"role\":\"STUDENT\",\"name\":\"S2\",\"cohortId\":2}", User.class);
+
+        scoped.manageUser(sameCohort);
+        assertThrows(AccessDeniedException.class, () -> scoped.manageUser(otherCohort));
+        assertThrows(AccessDeniedException.class, () -> scoped.manageUser(global));
+        global.manageUser(scoped);
+        global.manageUser(otherCohort);
     }
 }

@@ -185,3 +185,167 @@ describe("kelas dan dashboard", () => {
     }
   });
 });
+
+describe("manajemen pengguna dan angkatan", () => {
+  test("ubah profil dan ganti password membatalkan token lama", async () => {
+    const cohorts = await call("GET", "/cohorts", global);
+    const email = `profile${unique}@plato.test`;
+    const created = await call("POST", "/users", global, {
+      role: "STUDENT",
+      name: "Uji Profil",
+      email,
+      password: PASSWORD,
+      studentId: `P${unique}`,
+      cohortId: cohorts.body[0].id,
+      studyProgram: "Sains Data",
+      semester: 2,
+    });
+    expect(created.status).toBe(200);
+    const oldToken = await login(email);
+
+    const renamed = await call("PUT", "/users/me", oldToken, { name: "Profil Baru", email });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.name).toBe("Profil Baru");
+
+    expect((await call("PUT", "/users/me/password", oldToken, { currentPassword: "salah", newPassword: "passwordbaru" })).status).toBe(400);
+    const changed = await call("PUT", "/users/me/password", oldToken, { currentPassword: PASSWORD, newPassword: "passwordbaru" });
+    expect(changed.status).toBe(200);
+    expect((await call("GET", "/users/me", oldToken)).status).toBe(401);
+    expect((await call("GET", "/users/me", changed.body.token)).status).toBe(200);
+  });
+
+  test("ubah detail mahasiswa dan nonaktifkan akun memblokir token serta login", async () => {
+    const cohorts = await call("GET", "/cohorts", global);
+    const cohort = cohorts.body.find((c: { name: string }) => c.name === "Sains Data 2024") ?? cohorts.body[0];
+    const email = `editstud${unique}@plato.test`;
+    const created = await call("POST", "/users", global, {
+      role: "STUDENT",
+      name: "Mahasiswa Uji",
+      email,
+      password: PASSWORD,
+      studentId: `S${unique}`,
+      cohortId: cohort.id,
+      studyProgram: "Sains Data",
+      semester: 3,
+    });
+    expect(created.status).toBe(200);
+    const token = await login(email);
+
+    const updated = await call("PUT", `/users/${created.body.userId}`, cohortSuper, {
+      name: "Mahasiswa Diubah",
+      email,
+      isActive: false,
+      studentId: `S${unique}-NEW`,
+      cohortId: cohort.id,
+      studyProgram: "Statistika",
+      semester: 5,
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body.isActive).toBe(false);
+    expect(updated.body.studyProgram).toBe("Statistika");
+    expect(updated.body.semester).toBe(5);
+
+    expect((await call("GET", "/users/me", token)).status).toBe(401);
+    expect((await call("POST", "/auth/login", undefined, { email, password: PASSWORD })).status).toBe(403);
+  });
+
+  test("ubah admin mendukung lepas kelas dan ubah tingkat superadmin", async () => {
+    const cohorts = await call("GET", "/cohorts", global);
+    const cohort = cohorts.body[0];
+
+    const createdAdmin = await call("POST", "/users", global, {
+      role: "ADMIN",
+      name: "Admin Uji",
+      email: `adm${unique}@plato.test`,
+      password: PASSWORD,
+      adminCode: `ADM-${unique}`,
+      assignedClassId: null,
+    });
+    expect(createdAdmin.status).toBe(200);
+
+    const updatedAdmin = await call("PUT", `/users/${createdAdmin.body.userId}`, global, {
+      name: "Admin Uji",
+      email: `adm${unique}@plato.test`,
+      adminCode: `ADM-${unique}-2`,
+      assignedClassId: null,
+    });
+    expect(updatedAdmin.status).toBe(200);
+    expect(updatedAdmin.body.adminCode).toBe(`ADM-${unique}-2`);
+    expect(updatedAdmin.body.assignedClassId).toBeNull();
+
+    const createdSuper = await call("POST", "/users", global, {
+      role: "SUPERADMIN",
+      name: "Super Uji",
+      email: `sup${unique}@plato.test`,
+      password: PASSWORD,
+      adminLevel: "COHORT",
+      cohortId: cohort.id,
+    });
+    expect(createdSuper.status).toBe(200);
+
+    const toGlobal = await call("PUT", `/users/${createdSuper.body.userId}`, global, {
+      name: "Super Uji",
+      email: `sup${unique}@plato.test`,
+      adminLevel: "GLOBAL",
+    });
+    expect(toGlobal.status).toBe(200);
+    expect(toGlobal.body.adminLevel).toBe("GLOBAL");
+    expect(toGlobal.body.cohortId).toBeNull();
+
+    const invalidCohort = await call("PUT", `/users/${createdSuper.body.userId}`, global, {
+      name: "Super Uji",
+      email: `sup${unique}@plato.test`,
+      adminLevel: "COHORT",
+      cohortId: null,
+    });
+    expect(invalidCohort.status).toBe(400);
+  });
+
+  test("SuperAdmin angkatan tidak dapat mengelola SuperAdmin atau mahasiswa angkatan lain", async () => {
+    const cohorts = await call("GET", "/cohorts", global);
+    const other = cohorts.body.find((c: { name: string }) => c.name === "Sains Data 2025");
+
+    const createSuper = await call("POST", "/users", cohortSuper, {
+      role: "SUPERADMIN",
+      name: "Terlarang",
+      email: `forbid${unique}@plato.test`,
+      password: PASSWORD,
+      adminLevel: "COHORT",
+      cohortId: cohorts.body[0].id,
+    });
+    expect(createSuper.status).toBe(403);
+
+    const otherStudentCreated = await call("POST", "/users", global, {
+      role: "STUDENT",
+      name: "Mahasiswa Lain",
+      email: `otherstud${unique}@plato.test`,
+      password: PASSWORD,
+      studentId: `O${unique}`,
+      cohortId: other.id,
+      studyProgram: "Sains Data",
+      semester: 1,
+    });
+    expect(otherStudentCreated.status).toBe(200);
+
+    const editOther = await call("PUT", `/users/${otherStudentCreated.body.userId}`, cohortSuper, {
+      name: "Tidak Boleh",
+      email: `otherstud${unique}@plato.test`,
+    });
+    expect(editOther.status).toBe(403);
+  });
+
+  test("pengelolaan angkatan mendukung buat, ubah, dan hapus dengan validasi", async () => {
+    const cohorts = await call("GET", "/cohorts", global);
+    expect((await call("DELETE", `/cohorts/${cohorts.body[0].id}`, global)).status).toBe(409);
+
+    const created = await call("POST", "/cohorts", global, { name: `Uji ${unique}`, year: 2028 });
+    expect(created.status).toBe(200);
+
+    const updated = await call("PUT", `/cohorts/${created.body.id}`, global, { name: `Uji Edit ${unique}`, year: 2029 });
+    expect(updated.status).toBe(200);
+    expect(updated.body.year).toBe(2029);
+
+    expect((await call("DELETE", `/cohorts/${created.body.id}`, global)).status).toBe(204);
+    expect((await call("DELETE", `/cohorts/${created.body.id}`, global)).status).toBe(404);
+  });
+});

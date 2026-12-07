@@ -20,6 +20,21 @@ public class Student extends User {
     protected Student() {
     }
 
+    public static void validateDetails(String studentId, Integer cohortId, String studyProgram, int semester) {
+        if (studentId == null || studentId.isBlank()) {
+            throw new IllegalArgumentException("NIM wajib diisi.");
+        }
+        if (cohortId == null) {
+            throw new IllegalArgumentException("Angkatan wajib dipilih.");
+        }
+        if (studyProgram == null || studyProgram.isBlank()) {
+            throw new IllegalArgumentException("Program studi wajib diisi.");
+        }
+        if (semester < 1 || semester > 14) {
+            throw new IllegalArgumentException("Semester harus antara 1 sampai 14.");
+        }
+    }
+
     /** Menandai tugas sebagai pengajuan milik mahasiswa ini. */
     public void submitTask(Task task) {
         task.assignCreator(userId);

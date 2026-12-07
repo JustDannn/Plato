@@ -13,6 +13,7 @@ import javafx.fxml.FXML;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.ListCell;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
@@ -23,6 +24,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 
 public class UsersController implements Page {
@@ -75,11 +77,13 @@ public class UsersController implements Page {
     }
 
     private HBox row(User user) {
+        boolean canManageTarget = !(user instanceof SuperAdmin) || actor.isGlobal();
         Button edit = Ui.secondary("Ubah");
         edit.setOnAction(event -> openEdit(user));
+        edit.setDisable(!canManageTarget);
         Button delete = Ui.danger("Hapus");
         delete.setOnAction(event -> delete(user));
-        delete.setDisable(user.getUserId() == actor.getUserId());
+        delete.setDisable(user.getUserId() == actor.getUserId() || !canManageTarget);
         HBox row = Ui.row(14,
                 Ui.avatar(user.getName(), 38),
                 new VBox(2, Ui.label(user.getName(), "h3"), Ui.label(user.getEmail() + " · " + user.getDetailLine(), "muted", "small")),
@@ -132,6 +136,7 @@ public class UsersController implements Page {
                 .node(roleBox)
                 .show("Simpan", () -> {
                     User.validateProfile(name.getText(), email.getText());
+                    User.validatePassword(password.getText());
                     Map<String, Object> body = fields.body(role.getValue());
                     body.put("name", name.getText().trim());
                     body.put("email", email.getText().trim());
@@ -142,10 +147,10 @@ public class UsersController implements Page {
     }
 
     private void openEdit(User user) {
-        Async.run(classService::myClasses, classes -> showEdit(user, classes));
+        Async.run(() -> new FormData(service.cohorts(), classService.myClasses()), data -> showEdit(user, data));
     }
 
-    private void showEdit(User user, List<ClassRoom> classes) {
+    private void showEdit(User user, FormData data) {
         TextField name = new TextField(user.getName());
         TextField email = new TextField(user.getEmail());
         PasswordField password = new PasswordField();
@@ -161,19 +166,53 @@ public class UsersController implements Page {
                 .field("Password baru (kosongkan bila tidak diubah)", password)
                 .field("Status", status);
 
+        TextField studentIdField = new TextField();
+        ComboBox<Cohort> studentCohort = new ComboBox<>();
+        TextField programField = new TextField();
+        TextField semesterField = new TextField();
+        TextField adminCodeField = new TextField();
         ComboBox<ClassRoom> assigned = new ComboBox<>();
-        if (user instanceof Admin admin) {
-            assigned.getItems().setAll(classes);
-            assigned.setMaxWidth(Double.MAX_VALUE);
-            classes.stream()
-                    .filter(c -> admin.getAssignedClassId() != null && c.getClassId() == admin.getAssignedClassId())
-                    .findFirst().ifPresent(assigned::setValue);
-            dialog.field("Kelas yang dimoderasi", assigned);
+        ComboBox<String> levelBox = new ComboBox<>();
+        ComboBox<Cohort> superCohort = new ComboBox<>();
+
+        if (user instanceof Student student) {
+            studentIdField.setText(student.getStudentId());
+            configureCohortBox(studentCohort, data.cohorts(), student.getCohortId());
+            programField.setText(student.getStudyProgram());
+            semesterField.setText(String.valueOf(student.getSemester()));
+            dialog.field("NIM", studentIdField)
+                    .field("Angkatan", studentCohort)
+                    .field("Program studi", programField)
+                    .field("Semester", semesterField);
+        } else if (user instanceof Admin admin) {
+            adminCodeField.setText(admin.getAdminCode());
+            configureClassBox(assigned, data.classes(), admin.getAssignedClassId());
+            dialog.field("Kode admin", adminCodeField)
+                    .field("Kelas yang dimoderasi", assigned);
+        } else if (user instanceof SuperAdmin targetSuper) {
+            levelBox.getItems().setAll("COHORT", "GLOBAL");
+            levelBox.setValue(targetSuper.getAdminLevel());
+            levelBox.setMaxWidth(Double.MAX_VALUE);
+            levelBox.setDisable(user.getUserId() == actor.getUserId());
+            configureCohortBox(superCohort, data.cohorts(), targetSuper.getCohortId());
+            superCohort.setDisable("GLOBAL".equals(levelBox.getValue()));
+            levelBox.setOnAction(event -> {
+                boolean isGlobal = "GLOBAL".equals(levelBox.getValue());
+                superCohort.setDisable(isGlobal);
+                if (isGlobal) {
+                    superCohort.setValue(null);
+                }
+            });
+            dialog.field("Tingkat", levelBox)
+                    .field("Angkatan (wajib untuk COHORT)", superCohort);
         }
 
         dialog.show("Simpan", () -> {
             actor.manageUser(user);
             User.validateProfile(name.getText(), email.getText());
+            if (!password.getText().isEmpty()) {
+                User.validatePassword(password.getText());
+            }
             Map<String, Object> body = new HashMap<>();
             body.put("name", name.getText().trim());
             body.put("email", email.getText().trim());
@@ -181,12 +220,77 @@ public class UsersController implements Page {
             if (!password.getText().isEmpty()) {
                 body.put("password", password.getText());
             }
-            if (user instanceof Admin) {
+            if (user instanceof Student) {
+                Integer cid = studentCohort.getValue() == null ? null : studentCohort.getValue().getId();
+                int sem = parseSemester(semesterField.getText());
+                String sid = studentIdField.getText().trim();
+                String prog = programField.getText().trim();
+                Student.validateDetails(sid, cid, prog, sem);
+                actor.manageCohort(cid);
+                body.put("studentId", sid);
+                body.put("cohortId", cid);
+                body.put("studyProgram", prog);
+                body.put("semester", sem);
+            } else if (user instanceof Admin) {
+                String code = adminCodeField.getText().trim();
+                Admin.validateCode(code);
+                body.put("adminCode", code);
                 body.put("assignedClassId", assigned.getValue() == null ? null : assigned.getValue().getClassId());
+            } else if (user instanceof SuperAdmin) {
+                String lvl = levelBox.getValue();
+                Integer cid = "GLOBAL".equals(lvl) || superCohort.getValue() == null
+                        ? null
+                        : superCohort.getValue().getId();
+                SuperAdmin.validateScope(lvl, cid);
+                body.put("adminLevel", lvl);
+                body.put("cohortId", cid);
             }
             Callable<User> work = () -> service.update(user.getUserId(), body);
             return work;
         }, saved -> load());
+    }
+
+    private void configureClassBox(ComboBox<ClassRoom> box, List<ClassRoom> classes, Integer selectedClassId) {
+        box.getItems().clear();
+        box.getItems().add(null);
+        box.getItems().addAll(classes);
+        box.setMaxWidth(Double.MAX_VALUE);
+        box.setCellFactory(listView -> classCell());
+        box.setButtonCell(classCell());
+        ClassRoom selected = selectedClassId == null ? null : classes.stream()
+                .filter(c -> Objects.equals(c.getClassId(), selectedClassId))
+                .findFirst()
+                .orElse(null);
+        box.setValue(selected);
+    }
+
+    private ListCell<ClassRoom> classCell() {
+        return new ListCell<>() {
+            @Override
+            protected void updateItem(ClassRoom item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty ? null : (item == null ? "— Tidak ditugaskan —" : item.toString()));
+            }
+        };
+    }
+
+    private void configureCohortBox(ComboBox<Cohort> box, List<Cohort> cohorts, Integer selectedCohortId) {
+        box.getItems().setAll(cohorts);
+        box.setMaxWidth(Double.MAX_VALUE);
+        if (selectedCohortId != null) {
+            cohorts.stream()
+                    .filter(c -> Objects.equals(c.getId(), selectedCohortId))
+                    .findFirst()
+                    .ifPresent(box::setValue);
+        }
+    }
+
+    private static int parseSemester(String text) {
+        try {
+            return Integer.parseInt(text.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Semester harus berupa angka.");
+        }
     }
 
     /** Field tambahan formulir yang berbeda untuk tiap peran. */
@@ -200,19 +304,25 @@ public class UsersController implements Page {
         private final ComboBox<String> level = new ComboBox<>();
 
         RoleFields(FormData data) {
-            cohort.getItems().setAll(data.cohorts());
-            cohort.setMaxWidth(Double.MAX_VALUE);
-            classRoom.getItems().setAll(data.classes());
-            classRoom.setMaxWidth(Double.MAX_VALUE);
+            configureCohortBox(cohort, data.cohorts(), null);
+            configureClassBox(classRoom, data.classes(), null);
             level.getItems().setAll("COHORT", "GLOBAL");
             level.setValue("COHORT");
             level.setMaxWidth(Double.MAX_VALUE);
+            level.setOnAction(event -> {
+                boolean isGlobal = "GLOBAL".equals(level.getValue());
+                cohort.setDisable(isGlobal);
+                if (isGlobal) {
+                    cohort.setValue(null);
+                }
+            });
         }
 
         List<Node> forRole(String role) {
             List<Node> nodes = new ArrayList<>();
             switch (role) {
                 case STUDENT -> {
+                    cohort.setDisable(false);
                     nodes.add(labeled("NIM", studentId));
                     nodes.add(labeled("Angkatan", cohort));
                     nodes.add(labeled("Program studi", program));
@@ -223,6 +333,8 @@ public class UsersController implements Page {
                     nodes.add(labeled("Kelas yang dimoderasi", classRoom));
                 }
                 default -> {
+                    boolean isGlobal = "GLOBAL".equals(level.getValue());
+                    cohort.setDisable(isGlobal);
                     nodes.add(labeled("Tingkat", level));
                     nodes.add(labeled("Angkatan (wajib untuk COHORT)", cohort));
                 }
@@ -238,36 +350,37 @@ public class UsersController implements Page {
             Map<String, Object> body = new HashMap<>();
             switch (role) {
                 case STUDENT -> {
-                    if (cohort.getValue() == null) {
-                        throw new IllegalArgumentException("Angkatan wajib dipilih.");
-                    }
-                    actor.manageCohort(cohort.getValue().getId());
+                    Integer cohortId = cohort.getValue() == null ? null : cohort.getValue().getId();
+                    int parsedSemester = parseSemester(semester.getText());
+                    String sid = studentId.getText().trim();
+                    String prog = program.getText().trim();
+                    Student.validateDetails(sid, cohortId, prog, parsedSemester);
+                    actor.manageCohort(cohortId);
                     body.put("role", "STUDENT");
-                    body.put("studentId", studentId.getText().trim());
-                    body.put("cohortId", cohort.getValue().getId());
-                    body.put("studyProgram", program.getText().trim());
-                    body.put("semester", parseSemester());
+                    body.put("studentId", sid);
+                    body.put("cohortId", cohortId);
+                    body.put("studyProgram", prog);
+                    body.put("semester", parsedSemester);
                 }
                 case ADMIN -> {
+                    String code = adminCode.getText().trim();
+                    Admin.validateCode(code);
                     body.put("role", "ADMIN");
-                    body.put("adminCode", adminCode.getText().trim());
+                    body.put("adminCode", code);
                     body.put("assignedClassId", classRoom.getValue() == null ? null : classRoom.getValue().getClassId());
                 }
                 default -> {
+                    String lvl = level.getValue();
+                    Integer cohortId = "GLOBAL".equals(lvl) || cohort.getValue() == null
+                            ? null
+                            : cohort.getValue().getId();
+                    SuperAdmin.validateScope(lvl, cohortId);
                     body.put("role", "SUPERADMIN");
-                    body.put("adminLevel", level.getValue());
-                    body.put("cohortId", cohort.getValue() == null ? null : cohort.getValue().getId());
+                    body.put("adminLevel", lvl);
+                    body.put("cohortId", cohortId);
                 }
             }
             return body;
-        }
-
-        private int parseSemester() {
-            try {
-                return Integer.parseInt(semester.getText().trim());
-            } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("Semester harus berupa angka.");
-            }
         }
     }
 }

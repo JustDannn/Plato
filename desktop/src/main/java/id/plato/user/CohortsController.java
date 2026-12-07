@@ -79,6 +79,7 @@ public class CohortsController {
                 .show("Simpan", () -> {
                     int parsedYear = parseYear(year.getText());
                     String trimmed = name.getText().trim();
+                    Cohort.validate(trimmed, parsedYear);
                     Integer id = cohort == null ? null : cohort.getId();
                     Callable<Cohort> work = () -> service.saveCohort(id, trimmed, parsedYear);
                     return work;

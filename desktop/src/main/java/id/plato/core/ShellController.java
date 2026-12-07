@@ -74,6 +74,13 @@ public class ShellController {
         }
     }
 
+    /** Memperbarui avatar header setelah nama profil pengguna diubah. */
+    public static void refreshUser() {
+        if (active != null && Session.user() != null) {
+            active.avatarHolder.getChildren().setAll(Ui.avatar(Session.user().getName(), 40));
+        }
+    }
+
     @FXML
     private void toggleSidebar() {
         collapsed = !collapsed;

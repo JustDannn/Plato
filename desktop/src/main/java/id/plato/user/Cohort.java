@@ -11,6 +11,15 @@ public class Cohort {
     protected Cohort() {
     }
 
+    public static void validate(String name, int year) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Nama angkatan wajib diisi.");
+        }
+        if (year < 2000 || year > 2100) {
+            throw new IllegalArgumentException("Tahun angkatan harus antara 2000 sampai 2100.");
+        }
+    }
+
     public int getId() {
         return id;
     }
