@@ -3,6 +3,8 @@ package id.plato.monitoring;
 import id.plato.core.Async;
 import id.plato.core.Formats;
 import id.plato.core.Page;
+import id.plato.core.Route;
+import id.plato.core.Router;
 import id.plato.core.Ui;
 import id.plato.monitoring.charts.BarChartView;
 import id.plato.monitoring.charts.DonutView;
@@ -19,13 +21,16 @@ import javafx.scene.layout.VBox;
 
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 public class AnalyticsController implements Page {
     private static final String MONTH = "Bulan Ini";
     private static final String ALL = "Semua";
+    private static final int MAX_OVERDUE_SHOWN = 5;
 
     @FXML private VBox body;
 
@@ -38,14 +43,62 @@ public class AnalyticsController implements Page {
     @Override
     public void onShow(Object param) {
         body.getChildren().setAll(Ui.loading());
-        Async.run(() -> new Data(taskService.approved(), monitoring.summary()), this::render);
+        Async.run(() -> {
+            // Kedua permintaan tidak saling bergantung, jadi dijalankan bersamaan.
+            CompletableFuture<List<Task>> tasks = CompletableFuture.supplyAsync(taskService::approved);
+            CompletableFuture<MonitoringService.Summary> summary = CompletableFuture.supplyAsync(monitoring::summary);
+            return new Data(tasks.join(), summary.join());
+        }, this::render);
     }
 
     private void render(Data data) {
         Dashboard dashboard = new Dashboard(data.tasks());
         body.getChildren().setAll(
+                statsRow(dashboard),
+                overdueCard(dashboard),
                 pair(deadlinesCard(dashboard), Ui.card(Ui.label("Tren Penyelesaian", "h2"), DashboardController.TrendCharts.completion(data.summary()))),
                 pair(courseCard(dashboard), loadCard(dashboard)));
+    }
+
+    private HBox statsRow(Dashboard dashboard) {
+        long overdue = dashboard.countOverdue();
+        Label overdueValue = Ui.label(String.valueOf(overdue), "h2");
+        if (overdue > 0) {
+            overdueValue.setStyle(Dashboard.OVERDUE_STYLE);
+        }
+        List<VBox> cards = List.of(
+                Ui.card(Ui.label("Jatuh tempo 7 hari", "muted"), Ui.label(String.valueOf(dashboard.countDueWithin(7)), "h2")),
+                Ui.card(Ui.label("Terlambat", "muted"), overdueValue),
+                Ui.card(Ui.label("Selesai", "muted"),
+                        Ui.label(dashboard.countDone(dashboard.getTasks()) + " / " + dashboard.getTasks().size(), "h2")));
+        cards.forEach(card -> {
+            card.setPrefWidth(100);
+            HBox.setHgrow(card, Priority.ALWAYS);
+        });
+        return new HBox(22, cards.toArray(new VBox[0]));
+    }
+
+    private VBox overdueCard(Dashboard dashboard) {
+        List<Task> overdue = dashboard.getOverdueTasks();
+        VBox rows = new VBox(10);
+        if (overdue.isEmpty()) {
+            rows.getChildren().add(Ui.label("Tidak ada tugas yang terlambat.", "muted"));
+        }
+        LocalDate today = dashboard.today();
+        overdue.stream().limit(MAX_OVERDUE_SHOWN).forEach(task -> {
+            long days = ChronoUnit.DAYS.between(task.getDeadline(), today);
+            Label info = Ui.label(task.getCourseName() + " \u2022 tenggat " + Formats.date(task.getDeadline())
+                    + " (terlambat " + days + " hari)", "muted", "small");
+            info.setStyle(Dashboard.OVERDUE_STYLE);
+            VBox row = new VBox(4, Ui.wrapped(task.getTitle(), "h3"), info);
+            row.getStyleClass().addAll("list-row", "list-row-clickable");
+            row.setOnMouseClicked(event -> Router.navigate(Route.TASK_DETAIL, task.getTaskId()));
+            rows.getChildren().add(row);
+        });
+        if (overdue.size() > MAX_OVERDUE_SHOWN) {
+            rows.getChildren().add(Ui.label("+" + (overdue.size() - MAX_OVERDUE_SHOWN) + " lainnya", "muted", "small"));
+        }
+        return Ui.card(Ui.label("Tugas Terlambat", "h2"), rows);
     }
 
     private HBox pair(VBox left, VBox right) {

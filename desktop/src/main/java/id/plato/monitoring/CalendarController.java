@@ -136,6 +136,9 @@ public class CalendarController implements Page {
         if (entry.milestone()) {
             label.getStyleClass().add("cal-entry-milestone");
         }
+        if (entry.overdue(LocalDate.now())) {
+            label.setStyle(Dashboard.OVERDUE_STYLE);
+        }
         label.setMaxWidth(Double.MAX_VALUE);
         label.setMinWidth(0);
         return label;
@@ -146,12 +149,19 @@ public class CalendarController implements Page {
         if (items.isEmpty()) {
             side.getChildren().add(Ui.empty("fth-sun", "Tidak ada tenggat", "Pilih tanggal lain untuk melihat tugas."));
         }
+        LocalDate today = LocalDate.now();
         for (CalendarEntry entry : items) {
+            HBox meta = Ui.row(6, Ui.chip(entry.milestone() ? "Milestone" : "Tugas", entry.milestone() ? "gray" : "green"),
+                    Ui.label(entry.task().getProgress() + "%", "small"));
+            if (entry.overdue(today)) {
+                Label late = Ui.label("Terlambat", "small");
+                late.setStyle(Dashboard.OVERDUE_STYLE);
+                meta.getChildren().add(late);
+            }
             VBox row = new VBox(4,
                     Ui.wrapped(entry.title(), "h3"),
                     Ui.wrapped(entry.task().getCourseName(), "muted", "small"),
-                    Ui.row(6, Ui.chip(entry.milestone() ? "Milestone" : "Tugas", entry.milestone() ? "gray" : "green"),
-                            Ui.label(entry.task().getProgress() + "%", "small")));
+                    meta);
             row.getStyleClass().addAll("list-row", "list-row-clickable");
             row.setOnMouseClicked(event -> Router.navigate(Route.TASK_DETAIL, entry.task().getTaskId()));
             side.getChildren().add(row);
